@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from crm import demo, evolution
-from crm.models import Cliente, Producto
+from crm.models import Ajuste, Cliente, Producto
 
 pytestmark = pytest.mark.django_db
 TOKEN = "token-webhook-prueba"
@@ -36,9 +36,15 @@ def test_webhook_exige_token(client, base):
     assert client.post("/api/wa/evolution?token=malo", evento("Hola Kusi"), content_type="application/json").status_code == 403
 
 
-def test_filtro_ignora_chats_personales(client, base):
-    r = client.post(f"/api/wa/evolution?token={TOKEN}", evento("Hola, ¿cómo estás?"), content_type="application/json").json()
-    assert r.get("ignorado") and not Cliente.objects.exists() and base == []
+def test_sin_filtro_entran_todos_y_con_filtro_solo_la_palabra(client, base):
+    url = f"/api/wa/evolution?token={TOKEN}"
+    # Por defecto el filtro está apagado: cualquier chat nuevo entra al CRM
+    r = client.post(url, evento("Hola, ¿cómo estás?"), content_type="application/json").json()
+    assert r.get("cliente") and Cliente.objects.count() == 1
+    # Si se enciende en Configuración, un chat nuevo sin la palabra clave se ignora
+    Ajuste.guardar("whatsapp_filtro", {"activo": True, "palabra": "kusi"})
+    r = client.post(url, evento("Hola, ¿cómo estás?", id_="ABC2", jid="51911111111@s.whatsapp.net"), content_type="application/json").json()
+    assert r.get("ignorado") and Cliente.objects.count() == 1
 
 
 def test_kinti_responde_por_whatsapp_y_no_duplica(client, base):

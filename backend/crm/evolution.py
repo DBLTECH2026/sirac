@@ -3,7 +3,7 @@
 - Django le habla a Evolution por la red interna de Docker (EVOLUTION_URL) con la API key del .env.
 - Evolution avisa cada mensaje nuevo al webhook /api/wa/evolution?token=… (también por la red interna).
 - Kinti responde con el mismo motor del CRM y las respuestas salen por el WhatsApp conectado.
-- Filtro de seguridad: si está activo, solo entran al CRM los chats NUEVOS cuyo mensaje nombra la palabra clave
+- Filtro opcional (apagado por defecto; se enciende en Configuración): si está activo, solo entran al CRM los chats NUEVOS cuyo mensaje nombra la palabra clave
   (por defecto «kusi»), para que Kinti no le conteste a los contactos personales del número.
 """
 import json
@@ -17,7 +17,7 @@ import urllib.request
 from django.conf import settings
 
 log = logging.getLogger(__name__)
-FILTRO_DEFECTO = {"activo": True, "palabra": "kusi"}
+FILTRO_DEFECTO = {"activo": False, "palabra": "kusi"}  # apagado: entran todos los chats
 
 
 def habilitado():
