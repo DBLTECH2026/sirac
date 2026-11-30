@@ -5,6 +5,7 @@ from . import views
 urlpatterns = [
     path("crm/login", views.login),
     path("crm/yo", views.yo),
+    path("crm/mi-cuenta", views.mi_cuenta),
     path("crm/tablero", views.tablero),
     path("crm/clientes", views.clientes),
     path("crm/clientes/simular", views.simular_nuevo),

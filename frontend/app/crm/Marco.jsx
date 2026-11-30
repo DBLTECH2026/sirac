@@ -2,19 +2,21 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, ChevronsLeft, Funnel, LayoutDashboard, LoaderCircle, LogOut, MessageCircle, Package, Search, Settings, Sparkles } from "lucide-react";
+import { Bell, ChevronsLeft, Funnel, LayoutDashboard, LoaderCircle, LogOut, MessageCircle, Package, Search, Settings, Sparkles, UserCog } from "lucide-react";
 import { api, salir, token, useIntervalo } from "./lib";
 
 const Sesion = createContext(null);
 export const useSesion = () => useContext(Sesion);
 
+// Todos los roles pueden cambiar su nombre, correo y contraseña
+const CUENTA = ["cuenta", "Mi cuenta", UserCog];
 const MENUS = {
   admin: [["dashboard", "Dashboard", LayoutDashboard], ["chats", "Chats", MessageCircle, true], ["embudo", "Embudo", Funnel],
-    ["entrenamiento", "Entrenamiento", Sparkles], ["catalogo", "Catálogo", Package], ["configuracion", "Configuración", Settings]],
+    ["entrenamiento", "Entrenamiento", Sparkles], ["catalogo", "Catálogo", Package], ["configuracion", "Configuración", Settings], CUENTA],
   gerente: [["dashboard", "Dashboard", LayoutDashboard], ["chats", "Chats", MessageCircle, true], ["embudo", "Embudo", Funnel],
-    ["entrenamiento", "Entrenamiento", Sparkles], ["catalogo", "Catálogo", Package]],
+    ["entrenamiento", "Entrenamiento", Sparkles], ["catalogo", "Catálogo", Package], CUENTA],
   ventas: [["dashboard", "Mi dashboard", LayoutDashboard], ["chats", "Mis chats", MessageCircle, true], ["embudo", "Mi embudo", Funnel],
-    ["catalogo", "Catálogo", Package]],
+    ["catalogo", "Catálogo", Package], CUENTA],
 };
 
 export default function Marco({ children }) {

@@ -113,6 +113,48 @@ def yo(request):
     return responder({"usuario": usuario_json(u), "sin_leer": sin_leer})
 
 
+@requiere(*ROLES_TODOS, metodos=("GET", "PATCH"))
+def mi_cuenta(request):
+    """El propio usuario cambia su nombre, su correo (con el que entra) y su contraseña.
+    Cambiar el correo o la contraseña pide la contraseña actual. La sesión sigue abierta:
+    el token solo guarda el id del usuario."""
+    u = request.usuario
+    if request.method == "GET":
+        return responder(usuario_json(u))
+    d = request.datos or {}
+    nombre = (d.get("nombre") or "").strip() if "nombre" in d else None
+    correo = (d.get("correo") or "").strip().lower() if "correo" in d else None
+    nueva = d.get("clave_nueva") or ""
+    cambia_correo = correo is not None and correo != u.username
+    if nombre is not None and not nombre:
+        return error("Escribe tu nombre.")
+    if cambia_correo:
+        local, _, dominio = correo.partition("@")
+        if not local or "." not in dominio or " " in correo or len(correo) > 150:
+            return error("Escribe un correo válido.")
+        if get_user_model().objects.filter(username=correo).exclude(id=u.id).exists():
+            return error("Ese correo ya lo usa otra persona del equipo.")
+    if nueva and len(nueva) < 8:
+        return error("La nueva contraseña debe tener 8 caracteres o más.")
+    if cambia_correo or nueva:
+        intentos = f"mi-cuenta:{u.id}"
+        if cache.get(intentos, 0) >= 10:
+            return error("Demasiados intentos. Espera unos minutos.", 429)
+        if not u.check_password(d.get("clave_actual") or ""):
+            cache.set(intentos, cache.get(intentos, 0) + 1, 600)
+            return error("Tu contraseña actual no es correcta.", 403)
+        cache.delete(intentos)
+    if nombre is not None:
+        partes = nombre.split()
+        u.first_name, u.last_name = partes[0][:150], " ".join(partes[1:])[:150]
+    if cambia_correo:
+        u.username = u.email = correo
+    if nueva:
+        u.set_password(nueva)
+    u.save()
+    return responder(usuario_json(u))
+
+
 # ------------------------------------------------------------------ clientes y chats
 @requiere(*ROLES_TODOS, metodos=("GET", "POST"))
 def clientes(request):

@@ -39,6 +39,29 @@ def test_login_y_roles(client, base):
     assert client.get("/api/crm/usuarios", **admin).status_code == 200
 
 
+def test_mi_cuenta_cambia_nombre_correo_y_clave(client, base):
+    yo = entrar(client, "diego@kusihogar.pe")
+    patch = lambda datos: client.patch("/api/crm/mi-cuenta", json.dumps(datos), content_type="application/json", **yo)
+    assert client.get("/api/crm/mi-cuenta", **yo).json()["correo"] == "diego@kusihogar.pe"
+    # El nombre se cambia sin pedir la contraseña
+    r = patch({"nombre": "Diego Ramírez Soto"})
+    assert r.status_code == 200 and r.json()["nombre"] == "Diego Ramírez Soto" and r.json()["iniciales"] == "DR"
+    # Correo y contraseña piden la contraseña actual
+    assert patch({"correo": "nuevo@kusihogar.pe"}).status_code == 403
+    assert patch({"correo": "nuevo@kusihogar.pe", "clave_actual": "mala"}).status_code == 403
+    assert patch({"correo": "carla@kusihogar.pe", "clave_actual": CLAVE}).status_code == 400  # ya lo usa otra persona
+    assert patch({"correo": "sin-arroba", "clave_actual": CLAVE}).status_code == 400
+    assert patch({"clave_nueva": "corta", "clave_actual": CLAVE}).status_code == 400
+    r = patch({"correo": "  Nuevo@KusiHogar.pe ", "clave_nueva": "otra-clave-456", "clave_actual": CLAVE})
+    assert r.status_code == 200 and r.json()["correo"] == "nuevo@kusihogar.pe"
+    # La sesión abierta sigue viva y el acceso nuevo funciona; el viejo ya no
+    assert client.get("/api/crm/yo", **yo).status_code == 200
+    viejo = client.post("/api/crm/login", json.dumps({"correo": "diego@kusihogar.pe", "clave": CLAVE}), content_type="application/json")
+    assert viejo.status_code == 401
+    nuevo = client.post("/api/crm/login", json.dumps({"correo": "nuevo@kusihogar.pe", "clave": "otra-clave-456"}), content_type="application/json")
+    assert nuevo.status_code == 200 and nuevo.json()["usuario"]["rol"] == "ventas"
+
+
 def test_kinti_cotiza_con_a_estrella_y_califica(base):
     c = Cliente.objects.create(nombre="Rosa Huamaní", origen="meta")
     kinti.recibir(c, "Hola, ¿cuánto está la freidora de aire?")
