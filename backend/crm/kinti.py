@@ -79,12 +79,19 @@ def con_articulo(p):
     return f"{articulo(p)} {p.nombre[0].lower()}{p.nombre[1:]}"
 
 
-def detectar_producto(t):
-    mejor, puntos = None, 0
+def detectar_producto(t, actual=None):
+    """El producto con más palabras clave en el mensaje. Hace falta al menos una palabra sin números: una medida
+    suelta («24 cm», «6 l») solo cambia a otra medida de la MISMA familia del producto que ya se conversa («¿y la de
+    28 cm?»). En empate gana la misma familia (detalle), luego el más vendido y luego el nombre más corto (el modelo base)."""
+    mejor, clave = None, None
     for p in Producto.objects.filter(activo=True):
-        n = sum(1 for w in p.palabras.split(",") if w.strip() and contiene(t, normalizar(w)))
-        if n > puntos:
-            mejor, puntos = p, n
+        hits = [w for w in (normalizar(x) for x in p.palabras.split(",")) if w and contiene(t, w)]
+        familia = bool(actual and p.detalle == actual.detalle)
+        if not hits or not (familia or any(not re.search(r"\d", w) for w in hits)):
+            continue
+        k = (len(hits), familia, p.mas_vendido, -len(p.nombre))
+        if clave is None or k > clave:
+            mejor, clave = p, k
     return mejor
 
 
@@ -280,7 +287,7 @@ def responder(c, texto, ahora=None, segundos=None, guardar=True):
                       "Te respondo al toque y, si quieres, te paso con una persona del equipo.")
 
     # 2) Lo que el cliente menciona: producto, cantidad y lugar
-    producto = detectar_producto(t)
+    producto = detectar_producto(t, c.producto)
     cantidad = detectar_cantidad(t, producto or c.producto)
     distrito, ciudad = detectar_lugar(t)
     nuevo_producto = producto is not None and producto != c.producto
@@ -406,14 +413,15 @@ def responder(c, texto, ahora=None, segundos=None, guardar=True):
         ia = vendedora.redactar(c, texto, partes, derivar_a)
     if ia:
         producto_antes = c.producto
-        if not c.producto and ia.get("producto_id"):
+        # Claude manda en el producto: con un catálogo grande distingue mejor la medida o el modelo que pide el cliente
+        if ia.get("producto_id") and ia["producto_id"] != c.producto_id:
             p = Producto.objects.filter(id=ia["producto_id"], activo=True).first()
             if p:
                 c.producto, c.pidio_precio = p, True
                 if c.estado_conv in ("saludo", "consulta_general", "catalogo_enviado"):
                     ir_a(c, "producto_identificado")
                 avanzar(c, "stock_verificado", "precio_informado")
-                tarjeta = tarjeta or (p if p.stock else None)
+                tarjeta = p if p.stock else None
                 Evento.objects.create(cliente=c, tipo="precio", texto=f"Precio enviado · {soles(p.precio)} por Kinti · IA", creado=ahora)
         try:
             n = int(ia.get("cantidad") or 0)

@@ -42,11 +42,17 @@ def vendedor_corto(u):
     return {"id": u.id, "nombre": u.get_full_name(), "primer_nombre": u.first_name, "color": u.perfil.color, "iniciales": u.perfil.iniciales}
 
 
+def sin_foto(p):
+    """Imagen de referencia por categoría para los productos que todavía no tienen foto."""
+    return f"/catalogo/sin-foto-{p.categoria if p.categoria in ('cocina', 'menaje', 'hogar') else 'menaje'}.svg"
+
+
 def producto_json(p):
     if not p:
         return None
     return {"id": p.id, "nombre": p.nombre, "categoria": p.categoria, "detalle": p.detalle, "precio": float(p.precio),
-            "stock": p.stock, "garantia_meses": p.garantia_meses, "foto": f"/catalogo/{p.foto}.webp" if p.foto else None,
+            "stock": p.stock, "garantia_meses": p.garantia_meses, "foto": f"/catalogo/{p.foto}.webp" if p.foto else sin_foto(p),
+            "foto_real": bool(p.foto),
             "palabras": p.palabras, "mas_vendido": p.mas_vendido, "activo": p.activo}
 
 
