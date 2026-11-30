@@ -1,4 +1,5 @@
 """API del CRM de SIRAC (/api/crm/…) y del simulador público de WhatsApp (/api/wa/…)."""
+import os
 import random
 from collections import defaultdict
 from datetime import timedelta
@@ -16,7 +17,7 @@ from ia import busqueda
 
 from django.conf import settings
 
-from . import demo, evolution, kinti
+from . import demo, evolution, kinti, vendedora
 from .auth import cuerpo, emitir, error, requiere, responder
 from .models import Ajuste, Cliente, Evento, Mensaje, Perfil, Producto, RespuestaKinti
 
@@ -304,7 +305,7 @@ def accion(request, cid):
             texto = (d.get("texto") or "").strip()[:500]
             if not texto:
                 return error("Escribe el mensaje del cliente.")
-            kinti.recibir(c, texto)
+            kinti.recibir_en_segundo_plano(c, texto)
             return responder({"ok": True})
         elif que == "derivar":
             kinti.derivar(c, f"derivado por {u.first_name}", timezone.now(), u)
@@ -337,7 +338,7 @@ def simular_nuevo(request):
     c = Cliente.objects.create(nombre=nombre, telefono=f"+51 9{random.randint(10, 99)} {random.randint(100, 999)} {random.randint(100, 999)}",
                                origen=d.get("origen") if d.get("origen") in ORIGENES else "meta", campana="Simulación en el CRM")
     evento(c, "creado", f"Creada desde {c.get_origen_display()}")
-    kinti.recibir(c, texto)
+    kinti.recibir_en_segundo_plano(c, texto)
     return responder(cliente_json(c), 201)
 
 
@@ -477,6 +478,8 @@ def usuario(request, uid):
 
 @requiere("admin", metodos=("POST",))
 def reiniciar_demo(request):
+    if os.environ.get("CRM_PERMITIR_DEMO") != "1":
+        return error("SIRAC ya trabaja con chats reales: la demo está desactivada para no mezclar datos.", 409)
     r = demo.cargar(reiniciar=True, conservar_usuarios=True)
     return responder(r)
 
@@ -621,8 +624,7 @@ def wa_mensajes(request):
         return error("Escribe un mensaje.")
     if c.mensajes.filter(autor="cliente").count() >= 60:
         return error("Esta conversación de prueba llegó a su límite.", 429)
-    with transaction.atomic():
-        kinti.recibir(c, texto)
+    kinti.recibir_en_segundo_plano(c, texto)
     return responder({"ok": True}, 201)
 
 
@@ -646,6 +648,7 @@ def whatsapp(request):
     else:
         r = evolution.estado()
     r["filtro"] = Ajuste.leer("whatsapp_filtro", evolution.FILTRO_DEFECTO)
+    r["ia_vendedora"] = vendedora.estado()
     r["chats"] = Cliente.objects.exclude(whatsapp_jid="").count()
     return responder(r)
 
@@ -696,17 +699,18 @@ def wa_evolution(request):
         c = Cliente.objects.create(nombre=(m["nombre"] or f"WhatsApp {m['telefono'][-4:]}")[:80], telefono=f"+{m['telefono']}"[:20],
                                    origen="directo", campana="WhatsApp real (Evolution API)", whatsapp_jid=m["jid"])
         evento(c, "creado", "Llegó por WhatsApp (Evolution API)")
+    if m["texto"]:
+        # Kinti responde en segundo plano (con la IA vendedora tarda unos segundos) y lo manda por WhatsApp al terminar
+        nuevos = kinti.recibir_en_segundo_plano(c, m["texto"], externo_id=m["id"], al_terminar=evolution.enviar)
+        return responder({"ok": True, "cliente": c.id, "respuestas": len(nuevos)})
     with transaction.atomic():
-        if m["texto"]:
-            nuevos = kinti.recibir(c, m["texto"], externo_id=m["id"])
-        else:
-            Mensaje.objects.create(cliente=c, autor="cliente", texto=f"(Envió {TIPOS.get(m['tipo'], 'un archivo')})", externo_id=m["id"], creado=ahora)
-            c.no_leidos += 1
-            c.actualizado = ahora
-            nuevos = []
-            if c.kinti_activo and c.etapa not in ("ganado", "perdido"):
-                nuevos = [Mensaje.objects.create(cliente=c, autor="kinti", creado=ahora, segundos_respuesta=1,
-                                                 texto="Por ahora leo solo mensajes de texto. ¿Me lo escribes, por favor?")]
-            c.save()
+        Mensaje.objects.create(cliente=c, autor="cliente", texto=f"(Envió {TIPOS.get(m['tipo'], 'un archivo')})", externo_id=m["id"], creado=ahora)
+        c.no_leidos += 1
+        c.actualizado = ahora
+        nuevos = []
+        if c.kinti_activo and c.etapa not in ("ganado", "perdido"):
+            nuevos = [Mensaje.objects.create(cliente=c, autor="kinti", creado=ahora, segundos_respuesta=1,
+                                             texto="Por ahora leo solo mensajes de texto. ¿Me lo escribes, por favor?")]
+        c.save()
     evolution.enviar(c, nuevos)
     return responder({"ok": True, "cliente": c.id, "respuestas": len(nuevos)})

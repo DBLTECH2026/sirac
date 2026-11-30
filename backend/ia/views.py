@@ -38,7 +38,16 @@ def salud(request):
         "python": platform.python_version(), "base_de_datos": bd, "motor_bd": connection.vendor,
         "modelos": {"calificador_auc": m["clasificacion"]["metricas"]["auc_roc"],
                     "proyeccion_r2": m["regresion"]["modelos"][m["regresion"]["mejor"]]["r2"]},
+        "ia_vendedora": _ia_vendedora(),
     }, json_dumps_params=ES)
+
+
+def _ia_vendedora():
+    try:
+        from crm import vendedora
+        return vendedora.estado()
+    except Exception:  # pragma: no cover - la salud nunca debe fallar por esto
+        return {"configurada": False}
 
 
 @require_GET

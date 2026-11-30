@@ -6,19 +6,24 @@ Usa lo que ya está en producción en la app `ia`:
 - La regresión logística (ia.servicio.calificar) para calcular la probabilidad de compra en cada mensaje.
 - El costo del reparto de Hill climbing (ia.busqueda) para elegir al vendedor cuando deriva un chat.
 """
+import logging
 import re
+import threading
 import unicodedata
 from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.db import connection, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
 from ia import busqueda, servicio
 
+from . import vendedora
 from .models import Cliente, Evento, Mensaje, Producto, RespuestaKinti
 
+log = logging.getLogger(__name__)
 ALMACEN = "Cercado de Lima"
 ENVIO_PROVINCIA = Decimal("15")
 UMBRAL_CALIFICADO = 0.80
@@ -158,6 +163,18 @@ def calificar(c, ahora=None):
     })
     c.probabilidad, c.etiqueta_ia = r["probabilidad_compra"], r["etiqueta"]
     return r
+
+
+def calificar_y_asignar(c, ahora):
+    """Regresión logística → si supera el umbral, el chat pasa a «Calificado por IA» y se le busca vendedor."""
+    calificar(c, ahora)
+    if c.etapa == "nuevo" and c.producto and (c.probabilidad or 0) >= UMBRAL_CALIFICADO:
+        c.etapa = "calificado"
+        Evento.objects.create(cliente=c, tipo="etapa", texto=f"Calificado por IA · {round(c.probabilidad * 100)} % de probabilidad de compra", creado=ahora)
+        if not c.vendedor:
+            c.vendedor = elegir_vendedor(c)
+            if c.vendedor:
+                Evento.objects.create(cliente=c, tipo="asignado", texto=f"Asignado a {c.vendedor.get_full_name()} por Kinti · IA", creado=ahora)
 
 
 def vendedores_activos():
@@ -362,33 +379,108 @@ def responder(c, texto, ahora=None, segundos=None, guardar=True):
         return partes
 
     # 9) IA: probabilidad de compra con la regresión logística
-    calificar(c, ahora)
-    if c.etapa == "nuevo" and c.producto and (c.probabilidad or 0) >= UMBRAL_CALIFICADO:
-        c.etapa = "calificado"
-        Evento.objects.create(cliente=c, tipo="etapa", texto=f"Calificado por IA · {round(c.probabilidad * 100)} % de probabilidad de compra", creado=ahora)
-        if not c.vendedor:
-            c.vendedor = elegir_vendedor(c)
-            if c.vendedor:
-                Evento.objects.create(cliente=c, tipo="asignado", texto=f"Asignado a {c.vendedor.get_full_name()} por Kinti · IA", creado=ahora)
+    calificar_y_asignar(c, ahora)
+
+    # 10) IA vendedora (Claude): redacta la respuesta final con el catálogo, el historial y lo que calcularon los
+    #     algoritmos de arriba. Si no está conectada o falla, se queda la respuesta por reglas.
+    ia, derivar_antes = None, derivar_por
+    if vendedora.activa():
+        derivar_a = None
+        if derivar_por:
+            v = c.vendedor or elegir_vendedor(c)
+            derivar_a = f"sí ({derivar_por}); lo atiende {v.first_name if v else 'una persona del equipo'}"
+        ia = vendedora.redactar(c, texto, partes, derivar_a)
+    if ia:
+        producto_antes = c.producto
+        if not c.producto and ia.get("producto_id"):
+            p = Producto.objects.filter(id=ia["producto_id"], activo=True).first()
+            if p:
+                c.producto, c.pidio_precio = p, True
+                if c.estado_conv in ("saludo", "consulta_general", "catalogo_enviado"):
+                    ir_a(c, "producto_identificado")
+                avanzar(c, "stock_verificado", "precio_informado")
+                tarjeta = tarjeta or (p if p.stock else None)
+                Evento.objects.create(cliente=c, tipo="precio", texto=f"Precio enviado · {soles(p.precio)} por Kinti · IA", creado=ahora)
+        try:
+            n = int(ia.get("cantidad") or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if c.producto and 1 <= n <= 50:
+            c.cantidad = n
+        if not derivar_por and ia.get("quiere_pagar") and c.producto:
+            ir_a(c, "datos_cliente")
+            avanzar(c, "listo_para_pagar")
+            derivar_por = "quiere pagar"
+        elif not derivar_por and ia.get("pide_persona"):
+            derivar_por = "pidió hablar con una persona"
+        partes = [ia["respuesta"]]
+        recalcular_monto(c)
+        if c.producto != producto_antes:
+            calificar_y_asignar(c, ahora)
 
     creados, paso = [], 0
     seg = segundos if segundos is not None else max(0.4, (timezone.now() - ahora).total_seconds())
     for i, texto_k in enumerate(partes):
         paso += 1
         m = Mensaje.objects.create(cliente=c, autor="kinti", texto=texto_k, segundos_respuesta=seg if i == 0 else None,
-                                   producto=tarjeta if (tarjeta and texto_k.endswith("Te dejo la ficha:")) else None,
+                                   producto=tarjeta if (tarjeta and (ia or texto_k.endswith("Te dejo la ficha:"))) else None,
                                    creado=ahora + timedelta(seconds=seg + paso - 1))
         creados.append(m)
     if derivar_por:
         cuando = ahora + timedelta(seconds=seg + paso)
         v = derivar(c, derivar_por, cuando)
-        nombre = v.first_name if v else "un asesor"
-        m = Mensaje.objects.create(cliente=c, autor="kinti", creado=cuando,
-                                   texto=f"Perfecto. Te paso con {nombre} del equipo para {'el pago y confirmar la dirección' if derivar_por == 'quiere pagar' else 'que te atienda'}. Te escribe en unos minutos.")
-        creados.append(m)
+        if not (ia and derivar_antes):  # si Claude ya escribió el pase al vendedor, no se repite
+            nombre = v.first_name if v else "un asesor"
+            m = Mensaje.objects.create(cliente=c, autor="kinti", creado=cuando,
+                                       texto=f"Perfecto. Te paso con {nombre} del equipo para {'el pago y confirmar la dirección' if derivar_por == 'quiere pagar' else 'que te atienda'}. Te escribe en unos minutos.")
+            creados.append(m)
     c.actualizado = creados[-1].creado if creados else ahora
     c.save()
     return creados
+
+
+def recibir_en_segundo_plano(c, texto, externo_id="", al_terminar=None):
+    """Como `recibir`, pero con la IA vendedora conectada la respuesta se arma en un hilo aparte (Claude tarda unos
+    segundos y el webhook de WhatsApp o el simulador no deben quedarse esperando). Sin IA, responde en el acto.
+
+    `al_terminar(cliente, mensajes)` se llama con lo que respondió Kinti (por ejemplo, para mandarlo por WhatsApp).
+    """
+    if not vendedora.activa():
+        with transaction.atomic():
+            nuevos = recibir(c, texto, externo_id=externo_id)
+        if al_terminar:
+            al_terminar(c, nuevos)
+        return nuevos
+    ahora = timezone.now()
+    with transaction.atomic():
+        Mensaje.objects.create(cliente=c, autor="cliente", texto=texto, creado=ahora, externo_id=externo_id)
+        c.no_leidos += 1
+        c.actualizado = ahora
+        responde = c.kinti_activo and c.etapa not in ("ganado", "perdido")
+        if not responde:
+            if c.pidio_precio is False and "precio" in intenciones(normalizar(texto)):
+                c.pidio_precio = True
+            calificar(c, ahora)
+        c.save()
+    if not responde:
+        return []
+    cid = c.id
+
+    def trabajo():
+        try:
+            with transaction.atomic():
+                c2 = Cliente.objects.select_for_update().get(id=cid)
+                nuevos = responder(c2, texto, ahora=ahora)
+            if al_terminar:
+                al_terminar(c2, nuevos)
+        except Exception:  # noqa: BLE001 - un error aquí no debe tumbar al proceso web
+            log.exception("Kinti no pudo responder al cliente %s", cid)
+        finally:
+            connection.close()
+
+    # El hilo arranca cuando se confirma la transacción, para que vea el mensaje del cliente ya guardado
+    transaction.on_commit(lambda: threading.Thread(target=trabajo, daemon=True).start())
+    return []
 
 
 def recibir(c, texto, ahora=None, segundos=None, externo_id=""):

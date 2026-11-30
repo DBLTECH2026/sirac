@@ -4,3 +4,4 @@ __pycache__
 db.sqlite3
 staticfiles
 ia/modelos/*.joblib
+ia_agente/node_modules
