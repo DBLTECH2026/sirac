@@ -6,6 +6,10 @@ para que Kinti distinga, por ejemplo, la «sartén 24 cm» de la «sartén 28 cm
 Se carga con:  python manage.py crm_catalogo --si
 """
 import hashlib
+import re
+import unicodedata
+
+from .catalogo_fotos import FOTOS
 
 # (categoría, detalle, garantía en meses, foto o "", palabras de la familia, [(nombre, precio, palabras propias), ...])
 FAMILIAS = [
@@ -320,6 +324,27 @@ def _stock(nombre):
     return 0 if h % 20 == 0 else 3 + (h // 20) % 58
 
 
+def modelo(nombre):
+    """Nombre del modelo sin la medida: «Olla de acero inoxidable 24 cm» → «Olla de acero inoxidable»."""
+    k = re.sub(r"\s*\d+(?:[.,]\d+)?\s*(cm|l|ml|w|pulgadas|kg)\b", "", nombre, flags=re.I)
+    return re.sub(r"\s+(y|,)\s*$", "", k).strip(" ,")
+
+
+def slug(texto):
+    t = unicodedata.normalize("NFD", texto.lower())
+    return re.sub(r"[^a-z0-9]+", "-", "".join(c for c in t if unicodedata.category(c) != "Mn")).strip("-")
+
+
+def foto_de(nombre, foto_familia):
+    """Foto propia > foto de la familia (si se ve igual) > foto del modelo (generada o de Wikimedia) > ninguna."""
+    if nombre in FOTO_PROPIA:
+        return FOTO_PROPIA[nombre]
+    if foto_familia and nombre not in SIN_FOTO_DE_FAMILIA:
+        return foto_familia
+    s = slug(modelo(nombre))
+    return s if s in FOTOS else ""
+
+
 def productos():
     lista = []
     for cat, detalle, garantia, foto, base, variantes in FAMILIAS:
@@ -327,6 +352,6 @@ def productos():
             palabras = ",".join(dict.fromkeys(w.strip() for w in f"{base},{propias}".split(",") if w.strip()))
             lista.append({"nombre": nombre, "categoria": cat, "detalle": detalle, "precio": precio, "stock": _stock(nombre),
                           "garantia_meses": garantia, "palabras": palabras[:200],
-                          "foto": FOTO_PROPIA.get(nombre, "" if nombre in SIN_FOTO_DE_FAMILIA else foto),
+                          "foto": foto_de(nombre, foto),
                           "mas_vendido": nombre in MAS_VENDIDOS})
     return lista

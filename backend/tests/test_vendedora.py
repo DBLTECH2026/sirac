@@ -116,6 +116,13 @@ def test_catalogo_ampliado_300_productos_y_reconoce_cada_sarten(catalogo, ia_fal
     call_command("crm_catalogo", si=True)  # repetirlo no duplica
     assert Producto.objects.count() == 300
     assert Producto.objects.filter(palabras__contains="sarten").count() >= 35
+    assert Producto.objects.exclude(foto="").count() >= 285  # casi todos con foto (las medidas comparten la del modelo)
+    from pathlib import Path
+    carpeta = Path(__file__).resolve().parents[2] / "frontend" / "public" / "catalogo"
+    if carpeta.exists():  # en CI solo está el backend
+        faltan = {f for f in Producto.objects.exclude(foto="").values_list("foto", flat=True)
+                  if not (carpeta / f"{f}.webp").exists() or not (carpeta / f"{f}.jpg").exists()}
+        assert not faltan, faltan
 
     def detecta(texto, actual=None):
         p = kinti.detectar_producto(kinti.normalizar(texto), actual)
