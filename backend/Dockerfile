@@ -16,8 +16,8 @@ COPY --from=ia /opt/ia /opt/ia
 # Si Node o el SDK no cargan, la construcción falla y el CI/CD deja la versión anterior en línea
 RUN node --version && cd /opt/ia && node --input-type=module -e "await import('@anthropic-ai/claude-agent-sdk'); console.log('SDK de agentes OK')"
 COPY . .
-# Los modelos se entrenan al construir la imagen (datos simulados con semilla fija = siempre el mismo resultado)
-RUN python -m ia.ml.entrenar && python manage.py collectstatic --noinput
+# Los modelos (Fase 3 y Fase 4) se entrenan al construir la imagen (datos simulados con semilla fija = siempre el mismo resultado)
+RUN python -m ia.ml.entrenar && python -m ia.ml.avanzados && python manage.py collectstatic --noinput
 RUN useradd --create-home sirac && chown -R sirac /app
 USER sirac
 EXPOSE 8000

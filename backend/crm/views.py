@@ -192,6 +192,7 @@ def ficha(c):
     prob = c.probabilidad or 0
     d["recomendacion"] = ("Derivar ya a un vendedor" if prob >= 0.6 else "Kinti sigue la conversación y ofrece delivery" if prob >= 0.4
                           else "Kinti responde y deja un recordatorio")
+    d["segmento"] = kinti.segmento(c)
     return d
 
 

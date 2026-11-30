@@ -19,7 +19,17 @@ def modelos():
             "metricas": json.loads((d / "metricas.json").read_text(encoding="utf-8"))}
 
 
-def calificar(datos):
+@lru_cache(maxsize=1)
+def segmentador():
+    """Segmentador de la Fase 4 (K-Means). Si aún no existe el joblib, entrena solo la segmentación (segundos)."""
+    ruta = entrenar.DIR_MODELOS / "segmentador.joblib"
+    if not ruta.exists():
+        from .ml import avanzados
+        avanzados.guardar_segmentador()
+    return joblib.load(ruta)
+
+
+def _fila(datos):
     origen = datos.get("origen", "meta")
     fila = pd.DataFrame([{
         "minutos_respuesta": float(datos.get("minutos_respuesta", 5)),
@@ -31,7 +41,11 @@ def calificar(datos):
         "provincia": int(bool(datos.get("provincia", False))),
         "precio": float(datos.get("precio", 279)),
     }])
-    p = float(modelos()["calificador"].predict_proba(preparar_leads(fila))[0, 1])
+    return preparar_leads(fila)
+
+
+def calificar(datos):
+    p = float(modelos()["calificador"].predict_proba(_fila(datos))[0, 1])
     etiqueta = "caliente" if p >= 0.6 else "tibio" if p >= 0.4 else "frío"
     recomendacion = {"caliente": "Derivar ya a un vendedor",
                      "tibio": "Kinti sigue la conversación y ofrece delivery",
@@ -44,3 +58,10 @@ def proyectar(inversion_diaria):
     dia = float(modelos()["proyeccion"].predict([[inv]])[0])
     return {"inversion_diaria": inv, "conversaciones_dia": round(dia, 1), "conversaciones_mes": round(dia * 30),
             "modelo": modelos()["metricas"]["regresion"]["mejor"]}
+
+
+def segmentar(datos):
+    """Ubica una conversación en su segmento comercial (mismos campos de entrada que calificar)."""
+    paq = segmentador()
+    seg = paq["mapa"][int(paq["modelo"].predict(_fila(datos))[0])]
+    return {"segmento": seg, "nombre": paq["segmentos"][seg]["nombre"], "accion": paq["segmentos"][seg]["accion"]}

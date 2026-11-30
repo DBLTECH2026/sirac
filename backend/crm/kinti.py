@@ -151,18 +151,32 @@ def ir_a(c, destino):
 
 
 # ------------------------------------------------------------------ IA: calificación y reparto
-def calificar(c, ahora=None):
+def datos_ia(c, ahora=None):
+    """Lo que ven los modelos de machine learning de una conversación (mismos campos para calificar y segmentar)."""
     ahora = ahora or timezone.now()
     primero = c.mensajes.filter(autor="cliente").order_by("creado").first()
     hora = timezone.localtime(primero.creado if primero else ahora).hour
-    r = servicio.calificar({
+    return {
         "minutos_respuesta": 0.1, "fuera_de_horario": not (9 <= hora < 19), "origen": c.origen,
         "pidio_precio": c.pidio_precio, "pidio_delivery": c.pidio_delivery,
         "mensajes": c.mensajes.filter(autor="cliente").count(), "provincia": c.provincia,
         "precio": float(c.producto.precio) if c.producto else 279,
-    })
+    }
+
+
+def calificar(c, ahora=None):
+    r = servicio.calificar(datos_ia(c, ahora))
     c.probabilidad, c.etiqueta_ia = r["probabilidad_compra"], r["etiqueta"]
     return r
+
+
+def segmento(c):
+    """Segmento comercial del cliente con K-Means (Fase 4) y la acción sugerida. None si el modelo no está disponible."""
+    try:
+        return servicio.segmentar(datos_ia(c))
+    except Exception:  # noqa: BLE001 - la ficha nunca debe fallar por la segmentación
+        log.exception("No se pudo segmentar al cliente %s", c.id)
+        return None
 
 
 def calificar_y_asignar(c, ahora):

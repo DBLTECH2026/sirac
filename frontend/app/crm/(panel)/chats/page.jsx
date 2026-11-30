@@ -118,6 +118,13 @@ function Ficha({ f, yo, vendedores, onCambio, onCerrar, forzar }) {
           </div>
           {f.conversacion.faltan.length > 0 && <div className="muted" style={{ marginTop: 4 }}>Faltan {f.conversacion.faltan.length} pasos para «Listo para pagar»</div>}
         </div>
+        {f.segmento && (
+          <div style={{ borderTop: "1px solid #1E2E4E", marginTop: 10, paddingTop: 10, fontSize: 12.5 }}>
+            <div className="muted">Segmento (clustering · K-Means)</div>
+            <span className="chip chip-ia" style={{ height: 22, marginTop: 4, display: "inline-flex" }}>{f.segmento.nombre}</span>
+            <div style={{ marginTop: 6, color: "#C9D6E6" }}>{f.segmento.accion}</div>
+          </div>
+        )}
       </div>
 
       <div>
